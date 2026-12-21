@@ -1,0 +1,296 @@
+//-----------------------------------------------------------
+// Client side of the grenade quick throw and grenade wheel.
+// Quick key: a tap throws at full power, holding it cooks the grenade.
+// Wheel key: opens a radial menu of the grenades in inventory. Releasing
+// it sets the grenade the quick key throws. The wheel is driven by camera
+// turning, so the camera still moves while the wheel is open.
+//-----------------------------------------------------------
+class BQGInteraction extends Interaction
+    config(BallisticQuickGrenadeV1);
+
+#exec OBJ LOAD FILE=BCoreProV55.u
+
+const BQG_TAU = 6.2831853;
+const MaxSlices = 8;
+
+var config EInputKey QuickKey;
+var config EInputKey WheelKey;
+var config string QuickClass;   // grenade class the quick key throws, empty = any
+
+var localized string MenuName;
+var localized string MenuHelp;
+
+var bool bMenuModified;
+
+var bool bQuickDown;
+var bool bCookSent;
+var float HeldTime;
+var float CookDelay;            // hold longer than this to cook instead of tapping
+
+var bool bWheelOpen;
+var string SliceName[MaxSlices];
+var string SliceClass[MaxSlices];
+var int SliceCount[MaxSlices];
+var int NumSlices;
+var int Selected;
+var float CursorX, CursorY;
+var float TurnSens;             // cursor pixels per rotator unit of camera turn
+var float CursorRange;          // cursor is clamped to this radius
+var float DeadZone;             // no selection change inside this radius
+var float RingRadius;
+var rotator LastRot;
+var bool bHaveLastRot;
+
+var Font LabelFont;
+
+final private function ModifyMenu()
+{
+    local UT2K4PlayerLoginMenu Menu;
+
+    Menu = UT2K4PlayerLoginMenu(GUIController(ViewportOwner.Actor.Player.GUIController).FindPersistentMenuByName(UnrealPlayer(ViewportOwner.Actor).LoginMenuClass));
+    if (Menu != none)
+    {
+        Menu.c_Main.AddTab(MenuName, string(class'BQGBindPanel'),, MenuHelp);
+        bMenuModified = true;
+    }
+}
+
+function Tick(float DeltaTime)
+{
+    if (!bMenuModified)
+        ModifyMenu();
+
+    if (bQuickDown)
+    {
+        HeldTime += DeltaTime;
+        if (!bCookSent && HeldTime >= CookDelay)
+        {
+            bCookSent = true;
+            SendQuick("BQGCook");
+        }
+    }
+
+    if (bWheelOpen)
+        UpdateWheel();
+
+    Super.Tick(DeltaTime);
+}
+
+function SendQuick(string Cmd)
+{
+    ViewportOwner.Actor.ConsoleCommand("mutate " $ Cmd $ " " $ class'BQGInteraction'.default.QuickClass);
+}
+
+function bool KeyEvent(out EInputKey Key, out EInputAction Action, float Delta)
+{
+    if (ViewportOwner.Console != none && ViewportOwner.Console.bTyping)
+        return Super.KeyEvent(Key, Action, Delta);
+
+    if (class'BQGInteraction'.default.QuickKey != IK_None && Key == class'BQGInteraction'.default.QuickKey)
+    {
+        if (Action == IST_Press && !bQuickDown && ViewportOwner.Actor.Pawn != None)
+        {
+            bQuickDown = true;
+            bCookSent = false;
+            HeldTime = 0;
+        }
+        else if (Action == IST_Release && bQuickDown)
+        {
+            bQuickDown = false;
+            SendQuick("BQGRelease");
+        }
+        return true;
+    }
+
+    if (class'BQGInteraction'.default.WheelKey != IK_None && Key == class'BQGInteraction'.default.WheelKey)
+    {
+        if (Action == IST_Press && !bWheelOpen)
+            OpenWheel();
+        else if (Action == IST_Release && bWheelOpen)
+            CloseWheel();
+        return true;
+    }
+
+    return Super.KeyEvent(Key, Action, Delta);
+}
+
+// Slices are the grenade weapons in inventory that still have ammo
+function BuildSlices()
+{
+    local Inventory Inv;
+    local BallisticHandGrenade G;
+    local string cn;
+
+    NumSlices = 0;
+    if (ViewportOwner.Actor.Pawn == None)
+        return;
+
+    for (Inv = ViewportOwner.Actor.Pawn.Inventory; Inv != None && NumSlices < MaxSlices; Inv = Inv.Inventory)
+    {
+        G = BallisticHandGrenade(Inv);
+        if (G == None || G.AmmoAmount(0) < 1)
+            continue;
+
+        cn = string(G.Class.Name);
+        SliceClass[NumSlices] = cn;
+        SliceName[NumSlices] = G.ItemName;
+        if (SliceName[NumSlices] == "")
+            SliceName[NumSlices] = cn;
+        SliceCount[NumSlices] = G.AmmoAmount(0);
+        NumSlices++;
+    }
+}
+
+function OpenWheel()
+{
+    BuildSlices();
+    if (NumSlices < 1)
+    {
+        ViewportOwner.Actor.ClientMessage("No grenades in inventory");
+        return;
+    }
+    bWheelOpen = true;
+    Selected = -1;
+    CursorX = 0;
+    CursorY = 0;
+    bHaveLastRot = false;
+}
+
+function CloseWheel()
+{
+    bWheelOpen = false;
+    if (Selected < 0 || Selected >= NumSlices)
+        return;
+
+    class'BQGInteraction'.default.QuickClass = SliceClass[Selected];
+    class'BQGInteraction'.static.StaticSaveConfig();
+    ViewportOwner.Actor.ClientMessage("Quick throw: " $ SliceName[Selected]);
+}
+
+function UpdateWheel()
+{
+    local rotator R;
+    local int dYaw, dPitch;
+    local float L, A, Slice;
+
+    if (ViewportOwner.Actor == None)
+        return;
+
+    R = ViewportOwner.Actor.Rotation;
+    if (bHaveLastRot)
+    {
+        dYaw = WrapAngle(R.Yaw - LastRot.Yaw);
+        dPitch = WrapAngle(R.Pitch - LastRot.Pitch);
+        CursorX -= dYaw * TurnSens;
+        CursorY += dPitch * TurnSens;
+    }
+    LastRot = R;
+    bHaveLastRot = true;
+
+    L = sqrt(CursorX * CursorX + CursorY * CursorY);
+    if (L > CursorRange)
+    {
+        CursorX *= CursorRange / L;
+        CursorY *= CursorRange / L;
+        L = CursorRange;
+    }
+    if (L < DeadZone)
+        return;
+
+    // Clockwise angle from straight up, in radians
+    A = Atan(CursorX, -CursorY);
+    if (A < 0)
+        A += BQG_TAU;
+
+    Slice = BQG_TAU / NumSlices;
+    Selected = int((A + Slice * 0.5) / Slice) % NumSlices;
+}
+
+static function int WrapAngle(int A)
+{
+    while (A > 32768)
+        A -= 65536;
+    while (A < -32768)
+        A += 65536;
+    return A;
+}
+
+function PostRender(Canvas C)
+{
+    local int i, Idx;
+    local float Ang, Slice, PX, PY, XL, YL;
+    local string Txt;
+
+    if (!bWheelOpen || NumSlices < 1)
+        return;
+
+    if (LabelFont == None)
+        LabelFont = Font(DynamicLoadObject("UT2003Fonts.jFontSmall", class'Font'));
+    C.Font = LabelFont;
+
+    Slice = BQG_TAU / NumSlices;
+    for (i = 0; i < NumSlices; i++)
+    {
+        Ang = i * Slice;
+        PX = C.ClipX * 0.5 + Sin(Ang) * RingRadius;
+        PY = C.ClipY * 0.5 - Cos(Ang) * RingRadius;
+
+        if (i == Selected)
+            C.SetDrawColor(255, 200, 0, 255);
+        else
+            C.SetDrawColor(255, 255, 255, 255);
+
+        Txt = SliceName[i];
+        C.TextSize(Txt, XL, YL);
+        C.SetPos(PX - XL * 0.5, PY - YL);
+        C.DrawText(Txt);
+
+        Txt = "x" $ SliceCount[i];
+        C.TextSize(Txt, XL, YL);
+        C.SetPos(PX - XL * 0.5, PY);
+        C.DrawText(Txt);
+    }
+
+    // Selected slice name in the middle, and the current quick throw type
+    C.SetDrawColor(255, 255, 255, 255);
+    Idx = Selected;
+    if (Idx >= 0)
+        Txt = SliceName[Idx];
+    else
+        Txt = "Turn to select";
+    C.TextSize(Txt, XL, YL);
+    C.SetPos(C.ClipX * 0.5 - XL * 0.5, C.ClipY * 0.5 - YL * 0.5);
+    C.DrawText(Txt);
+
+    Txt = "+";
+    C.TextSize(Txt, XL, YL);
+    C.SetPos(C.ClipX * 0.5 + CursorX - XL * 0.5, C.ClipY * 0.5 + CursorY - YL * 0.5);
+    C.SetDrawColor(255, 80, 80, 255);
+    C.DrawText(Txt);
+}
+
+event NotifyLevelChange()
+{
+    local UT2K4PlayerLoginMenu LoginMenu;
+
+    foreach AllObjects(class'UT2K4PlayerLoginMenu', LoginMenu)
+    {
+        LoginMenu.c_Main.RemoveTab(MenuName);
+    }
+
+    Master.RemoveInteraction(self);
+}
+
+defaultproperties
+{
+    QuickKey=IK_G
+    WheelKey=IK_H
+    MenuName="Grenade Binds"
+    MenuHelp="Quick throw key and grenade wheel key. Client only."
+    CookDelay=0.25
+    TurnSens=0.1
+    CursorRange=150
+    DeadZone=25
+    RingRadius=120
+    bRequiresTick=True
+}

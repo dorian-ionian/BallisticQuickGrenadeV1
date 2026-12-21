@@ -1,0 +1,263 @@
+//-----------------------------------------------------------
+// Server side of quick grenade throws. The client sends
+// "mutate BQGCook <class>" when the quick key is held past the tap
+// window, and "mutate BQGRelease <class>" when it comes up.
+// A pending entry per player switches to the grenade, waits until
+// it is ready, then cooks or throws at full power.
+//-----------------------------------------------------------
+class MutBallisticQuickGrenade extends xMutator;
+
+#exec OBJ LOAD FILE=BCoreProV55.u
+
+struct PendingGrenade
+{
+    var PlayerController PC;
+    var string ClassName;   // empty = any BallisticHandGrenade with ammo
+    var bool bCook;         // hold: start a cook once the grenade is ready
+    var bool bHeld;         // cook is running, waiting for release
+    var bool bThrow;        // release: throw as soon as possible
+    var bool bThrown;       // throw done, switching back to Restore
+    var Weapon Restore;     // weapon to return to after the throw
+    var float Since;        // time the current stage started
+};
+
+var array<PendingGrenade> Pending;
+
+var float PollRate;     // how often Pending is processed
+var float MaxWait;      // give up on a tap or cook start after this long
+var float MaxHold;      // throw a cooked grenade after this long
+
+final function BallisticHandGrenade FindGrenade(Pawn P, string ClassName)
+{
+    local Inventory Inv;
+    local BallisticHandGrenade G;
+
+    for (Inv = P.Inventory; Inv != None; Inv = Inv.Inventory)
+    {
+        G = BallisticHandGrenade(Inv);
+        if (G == None || G.AmmoAmount(0) < 1)
+            continue;
+        if (ClassName == "" || string(G.Class.Name) ~= ClassName)
+            return G;
+    }
+    return None;
+}
+
+function Mutate(string MutateString, PlayerController Sender)
+{
+    local string Cmd, Arg;
+    local int p;
+
+    p = InStr(MutateString, " ");
+    if (p < 0)
+    {
+        Cmd = MutateString;
+        Arg = "";
+    }
+    else
+    {
+        Cmd = Left(MutateString, p);
+        Arg = Mid(MutateString, p + 1);
+    }
+
+    if (Cmd ~= "BQGCook")
+    {
+        Request(Sender, Arg, true, false);
+        return;
+    }
+    if (Cmd ~= "BQGRelease")
+    {
+        Request(Sender, Arg, false, true);
+        return;
+    }
+    Super.Mutate(MutateString, Sender);
+}
+
+function Request(PlayerController PC, string ClassName, bool bCook, bool bThrow)
+{
+    local int i;
+    local Pawn P;
+
+    if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0)
+        return;
+
+    for (i = 0; i < Pending.Length; i++)
+    {
+        if (Pending[i].PC == PC)
+            break;
+    }
+
+    if (i == Pending.Length)
+    {
+        P = PC.Pawn;
+        Pending.Length = i + 1;
+        Pending[i].PC = PC;
+        Pending[i].ClassName = ClassName;
+        Pending[i].Since = Level.TimeSeconds;
+        if (BallisticHandGrenade(P.Weapon) == None)
+            Pending[i].Restore = P.Weapon;
+        if (Pending.Length == 1)
+            SetTimer(PollRate, true);
+    }
+
+    if (bCook)
+        Pending[i].bCook = true;
+    if (bThrow)
+        Pending[i].bThrow = true;
+
+    Process(i);
+}
+
+function Drop(int i)
+{
+    Pending.Remove(i, 1);
+    if (Pending.Length == 0)
+        SetTimer(0, false);
+}
+
+function Process(int i)
+{
+    local PendingGrenade E;
+    local Pawn P;
+    local BallisticHandGrenade G;
+    local float Now;
+
+    E = Pending[i];
+    if (E.PC == None || E.PC.Pawn == None)
+    {
+        Drop(i);
+        return;
+    }
+
+    P = E.PC.Pawn;
+    Now = Level.TimeSeconds;
+    if (P.Health <= 0)
+    {
+        Drop(i);
+        return;
+    }
+
+    // After a throw, switch back to the weapon the player was holding
+    if (E.bThrown)
+    {
+        if (E.Restore == None || E.Restore.Owner != P || P.Weapon == E.Restore || Now - E.Since > MaxWait)
+        {
+            Drop(i);
+            return;
+        }
+        if (P.Weapon != None && P.Weapon.ClientState == WS_ReadyToFire && P.PendingWeapon != E.Restore)
+        {
+            P.PendingWeapon = E.Restore;
+            P.ChangedWeapon();
+        }
+        return;
+    }
+
+    // A cook in progress must be thrown from the hand it started in
+    if (E.bHeld)
+    {
+        G = BallisticHandGrenade(P.Weapon);
+        if (G == None)
+        {
+            Drop(i);
+            return;
+        }
+        if (E.bThrow || Now - E.Since > MaxHold)
+        {
+            ThrowGrenade(G);
+            E.bHeld = false;
+            E.bThrown = true;
+            E.Since = Now;
+            Pending[i] = E;
+        }
+        return;
+    }
+
+    G = FindGrenade(P, E.ClassName);
+    if (G == None)
+    {
+        Drop(i);
+        return;
+    }
+
+    // Bring the grenade up first
+    if (P.Weapon != G)
+    {
+        P.PendingWeapon = G;
+        P.ChangedWeapon();
+        if (Now - E.Since > MaxWait)
+            Drop(i);
+        return;
+    }
+
+    if (G.ClientState != WS_ReadyToFire || G.BFireMode[0].NextFireTime > Now)
+    {
+        if (Now - E.Since > MaxWait)
+            Drop(i);
+        return;
+    }
+
+    // Release before the cook started: a plain full power throw
+    if (E.bThrow)
+    {
+        ThrowGrenade(G);
+        E.bThrown = true;
+        E.Since = Now;
+        Pending[i] = E;
+        return;
+    }
+
+    if (E.bCook)
+    {
+        G.ServerStartReload();
+        if (G.ClipReleaseTime > 0)
+        {
+            E.bCook = false;
+            E.bHeld = true;
+            E.Since = Now;
+            Pending[i] = E;
+            return;
+        }
+    }
+
+    if (Now - E.Since > MaxWait)
+        Drop(i);
+}
+
+// Full power, cooked or not: HoldTime 1.2 gives a throw power of 1.0
+function ThrowGrenade(BallisticHandGrenade G)
+{
+    local int SavedMode;
+
+    SavedMode = G.CurrentWeaponMode;
+    G.CurrentWeaponMode = 0;
+    G.BFireMode[0].HoldTime = 1.2;
+    G.BFireMode[0].ModeDoFire();
+    G.CurrentWeaponMode = SavedMode;
+}
+
+event Timer()
+{
+    local int i;
+
+    for (i = Pending.Length - 1; i >= 0; i--)
+    {
+        if (i < Pending.Length)
+            Process(i);
+    }
+}
+
+simulated function ClientSideInitialization(PlayerController PC)
+{
+    AddAnInteraction(PC, "BallisticQuickGrenadeV1.BQGInteraction");
+}
+
+defaultproperties
+{
+    bAddToServerPackages=True
+    FriendlyName="Ballistic Quick Grenade"
+    Description="Quick throw a full power grenade with one key, or cook it by holding the key. Grenade wheel selects the quick throw type."
+    PollRate=0.05
+    MaxWait=2.0
+    MaxHold=6.0
+}

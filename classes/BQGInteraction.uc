@@ -56,7 +56,7 @@ var Font LabelFont;
 final function Dbg(string S)
 {
     if (bDebugLog)
-        Log("BQG client: " $ S);
+        Log("BQG client t=" $ ViewportOwner.Actor.Level.TimeSeconds $ ": " $ S);
 }
 
 final private function ModifyMenu()
@@ -144,12 +144,13 @@ function UpdateRestore()
     Now = ViewportOwner.Actor.Level.TimeSeconds;
     if (P == None || PrevWeapon == None || PrevWeapon.Owner != P || Now > RestoreExpire)
     {
-        Dbg("restore ended");
+        Dbg("restore ended prev=" $ PrevWeapon $ " owner=" $ PrevWeapon.Owner $ " expired=" $ (Now > RestoreExpire));
         bRestoreWanted = false;
         return;
     }
     if (P.Weapon == PrevWeapon)
     {
+        Dbg("restore not needed, already holding previous weapon");
         bRestoreWanted = false;
         return;
     }
@@ -250,6 +251,7 @@ function bool KeyEvent(out EInputKey Key, out EInputAction Action, float Delta)
         else if (Action == IST_Release && bQuickDown)
         {
             bQuickDown = false;
+            Dbg("release prev=" $ PrevWeapon $ " weapon=" $ ViewportOwner.Actor.Pawn.Weapon);
             SendQuick("BQGRelease");
             bRestoreWanted = true;
             RestoreExpire = ViewportOwner.Actor.Level.TimeSeconds + 6.0;
@@ -373,7 +375,7 @@ static function int WrapAngle(int A)
 function PostRender(Canvas C)
 {
     local int i, Idx;
-    local float Ang, Slice, PX, PY, XL, YL;
+    local float Ang, Slice, PX, PY, XL, YL, DirX, DirY;
     local string Txt;
 
     if (!bWheelOpen || NumSlices < 1)
@@ -387,22 +389,28 @@ function PostRender(Canvas C)
     for (i = 0; i < NumSlices; i++)
     {
         Ang = i * Slice;
-        PX = C.ClipX * 0.5 + Sin(Ang) * RingRadius;
-        PY = C.ClipY * 0.5 - Cos(Ang) * RingRadius;
+        DirX = Sin(Ang);
+        DirY = -Cos(Ang);
+
+        // One line per slice, placed outside the ring and anchored away from the centre
+        Txt = SliceName[i] $ "  x" $ SliceCount[i];
+        C.TextSize(Txt, XL, YL);
+        PX = C.ClipX * 0.5 + DirX * RingRadius;
+        PY = C.ClipY * 0.5 + DirY * RingRadius;
+        if (DirX < -0.3)
+            PX -= XL;
+        else if (DirX <= 0.3)
+            PX -= XL * 0.5;
+        if (DirY < -0.3)
+            PY -= YL;
+        else if (DirY <= 0.3)
+            PY -= YL * 0.5;
 
         if (i == Selected)
             C.SetDrawColor(255, 200, 0, 255);
         else
             C.SetDrawColor(255, 255, 255, 255);
-
-        Txt = SliceName[i];
-        C.TextSize(Txt, XL, YL);
-        C.SetPos(PX - XL * 0.5, PY - YL);
-        C.DrawText(Txt);
-
-        Txt = "x" $ SliceCount[i];
-        C.TextSize(Txt, XL, YL);
-        C.SetPos(PX - XL * 0.5, PY);
+        C.SetPos(PX, PY);
         C.DrawText(Txt);
     }
 
@@ -447,7 +455,7 @@ defaultproperties
     TurnSens=0.1
     CursorRange=150
     DeadZone=25
-    RingRadius=120
+    RingRadius=170
     bRequiresTick=True
     bVisible=True
 }

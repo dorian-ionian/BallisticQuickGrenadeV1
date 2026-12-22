@@ -36,7 +36,7 @@ var config bool bDebugLog;
 final function Dbg(string S)
 {
     if (bDebugLog)
-        Log("BQG server: " $ S);
+        Log("BQG server t=" $ Level.TimeSeconds $ ": " $ S);
 }
 
 final function BallisticHandGrenade FindGrenade(Pawn P, string ClassName)

@@ -26,6 +26,13 @@ var array<PendingGrenade> Pending;
 var float PollRate;     // how often Pending is processed
 var float MaxWait;      // give up on a tap or cook start after this long
 var float MaxHold;      // throw a cooked grenade after this long
+var config bool bDebugLog;
+
+final function Dbg(string S)
+{
+    if (bDebugLog)
+        Log("BQG server: " $ S);
+}
 
 final function BallisticHandGrenade FindGrenade(Pawn P, string ClassName)
 {
@@ -78,8 +85,12 @@ function Request(PlayerController PC, string ClassName, bool bCook, bool bThrow)
     local int i;
     local Pawn P;
 
+    Dbg("Request cook=" $ bCook $ " throw=" $ bThrow $ " class=" $ ClassName $ " pc=" $ PC);
     if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0)
+    {
+        Dbg("Request ignored: no living pawn");
         return;
+    }
 
     for (i = 0; i < Pending.Length; i++)
     {
@@ -110,6 +121,7 @@ function Request(PlayerController PC, string ClassName, bool bCook, bool bThrow)
 
 function Drop(int i)
 {
+    Dbg("Drop cook=" $ Pending[i].bCook $ " held=" $ Pending[i].bHeld $ " throw=" $ Pending[i].bThrow $ " thrown=" $ Pending[i].bThrown $ " age=" $ (Level.TimeSeconds - Pending[i].Since));
     Pending.Remove(i, 1);
     if (Pending.Length == 0)
         SetTimer(0, false);
@@ -229,11 +241,16 @@ function ThrowGrenade(BallisticHandGrenade G)
 {
     local int SavedMode;
 
+    local int Before;
+
     SavedMode = G.CurrentWeaponMode;
+    Before = G.AmmoAmount(0);
+    Dbg("ThrowGrenade allow=" $ G.BFireMode[0].AllowFire() $ " ready=" $ G.ClientState $ " ammo=" $ Before $ " clipRelease=" $ G.ClipReleaseTime);
     G.CurrentWeaponMode = 0;
     G.BFireMode[0].HoldTime = 1.2;
     G.BFireMode[0].ModeDoFire();
     G.CurrentWeaponMode = SavedMode;
+    Dbg("ThrowGrenade done ammo " $ Before $ " -> " $ G.AmmoAmount(0));
 }
 
 event Timer()
@@ -261,4 +278,5 @@ defaultproperties
     PollRate=0.05
     MaxWait=2.0
     MaxHold=2.5
+    bDebugLog=True
 }

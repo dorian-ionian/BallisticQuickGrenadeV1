@@ -26,6 +26,7 @@ var bool bQuickDown;
 var bool bCookSent;
 var float HeldTime;
 var float CookDelay;            // hold longer than this to cook instead of tapping
+var config bool bDebugLog;
 
 var bool bWheelOpen;
 var string SliceName[MaxSlices];
@@ -42,6 +43,12 @@ var rotator LastRot;
 var bool bHaveLastRot;
 
 var Font LabelFont;
+
+final function Dbg(string S)
+{
+    if (bDebugLog)
+        Log("BQG client: " $ S);
+}
 
 final private function ModifyMenu()
 {
@@ -78,6 +85,7 @@ function Tick(float DeltaTime)
 
 function SendQuick(string Cmd)
 {
+    Dbg("send " $ Cmd $ " class=" $ class'BQGInteraction'.default.QuickClass);
     ViewportOwner.Actor.ConsoleCommand("mutate " $ Cmd $ " " $ class'BQGInteraction'.default.QuickClass);
 }
 
@@ -88,6 +96,7 @@ function bool KeyEvent(out EInputKey Key, out EInputAction Action, float Delta)
 
     if (class'BQGInteraction'.default.QuickKey != IK_None && Key == class'BQGInteraction'.default.QuickKey)
     {
+        Dbg("quick key action=" $ Action $ " pawn=" $ (ViewportOwner.Actor.Pawn != None) $ " down=" $ bQuickDown);
         if (Action == IST_Press && !bQuickDown && ViewportOwner.Actor.Pawn != None)
         {
             bQuickDown = true;
@@ -285,6 +294,7 @@ defaultproperties
 {
     QuickKey=IK_G
     WheelKey=IK_H
+    bDebugLog=True
     MenuName="Grenade Binds"
     MenuHelp="Quick throw key and grenade wheel key. Client only."
     CookDelay=0.25

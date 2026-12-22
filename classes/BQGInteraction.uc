@@ -28,6 +28,8 @@ var float HeldTime;
 var float CookDelay;            // hold longer than this to cook instead of tapping
 var BQGThrowSync ThrowSync;     // this player's server throw counter
 var byte LastThrowSeq;
+var bool bThrowAnimPending;     // a throw happened, its fire anim not yet played
+var float ThrowAnimExpire;
 var float NextSyncSearch;
 var config bool bDebugLog;
 
@@ -95,16 +97,29 @@ function WatchQuickThrow()
         return;
     }
 
-    if (ThrowSync.ThrowSeq == LastThrowSeq)
-        return;
-    LastThrowSeq = ThrowSync.ThrowSeq;
+    if (ThrowSync.ThrowSeq != LastThrowSeq)
+    {
+        LastThrowSeq = ThrowSync.ThrowSeq;
+        bThrowAnimPending = true;
+        ThrowAnimExpire = Now + 2.0;
+    }
 
+    if (!bThrowAnimPending)
+        return;
+
+    // The grenade may still be coming up when the throw happens, so wait until it is ready
     if (PC.Pawn != None)
         G = BallisticHandGrenade(PC.Pawn.Weapon);
-    if (G != None)
+    if (G != None && G.ClientState == WS_ReadyToFire)
     {
         Dbg("server throw, playing fire anim");
+        bThrowAnimPending = false;
         G.BFireMode[0].PlayFireAnimations();
+    }
+    else if (Now > ThrowAnimExpire)
+    {
+        Dbg("throw anim expired without grenade ready");
+        bThrowAnimPending = false;
     }
 }
 

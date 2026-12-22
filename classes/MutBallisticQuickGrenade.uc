@@ -121,7 +121,13 @@ function Request(PlayerController PC, string ClassName, bool bCook, bool bThrow)
 
 function Drop(int i)
 {
+    local Pawn P;
+
+    if (Pending[i].PC != None)
+        P = Pending[i].PC.Pawn;
     Dbg("Drop cook=" $ Pending[i].bCook $ " held=" $ Pending[i].bHeld $ " throw=" $ Pending[i].bThrow $ " thrown=" $ Pending[i].bThrown $ " age=" $ (Level.TimeSeconds - Pending[i].Since));
+    if (P != None && P.Weapon != None)
+        Dbg("  weapon=" $ P.Weapon $ " state=" $ P.Weapon.GetStateName() $ " clientState=" $ P.Weapon.ClientState $ " pending=" $ P.PendingWeapon $ " health=" $ P.Health);
     Pending.Remove(i, 1);
     if (Pending.Length == 0)
         SetTimer(0, false);

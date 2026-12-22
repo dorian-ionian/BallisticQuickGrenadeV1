@@ -104,7 +104,7 @@ function WatchQuickThrow()
     if (G != None)
     {
         Dbg("server throw, playing fire anim");
-        G.BFireMode[0].PlayFiring();
+        G.BFireMode[0].PlayFireAnimations();
     }
 }
 

@@ -72,14 +72,19 @@ function Mutate(string MutateString, PlayerController Sender)
         Arg = Mid(MutateString, p + 1);
     }
 
+    if (Cmd ~= "BQGPrepare")
+    {
+        Request(Sender, Arg, true, false, false);
+        return;
+    }
     if (Cmd ~= "BQGCook")
     {
-        Request(Sender, Arg, true, false);
+        Request(Sender, Arg, false, true, false);
         return;
     }
     if (Cmd ~= "BQGRelease")
     {
-        Request(Sender, Arg, false, true);
+        Request(Sender, Arg, false, false, true);
         return;
     }
     Super.Mutate(MutateString, Sender);
@@ -104,12 +109,14 @@ final function BQGThrowSync SyncFor(PlayerController PC)
     return S;
 }
 
-function Request(PlayerController PC, string ClassName, bool bCook, bool bThrow)
+// Only a key press (bPrepare) starts an entry. Cook and release for a player with no
+// entry are ignored, so a release after a server-side cook throw can't throw again.
+function Request(PlayerController PC, string ClassName, bool bPrepare, bool bCook, bool bThrow)
 {
     local int i;
     local Pawn P;
 
-    Dbg("Request cook=" $ bCook $ " throw=" $ bThrow $ " class=" $ ClassName $ " pc=" $ PC);
+    Dbg("Request prepare=" $ bPrepare $ " cook=" $ bCook $ " throw=" $ bThrow $ " class=" $ ClassName $ " pc=" $ PC);
     if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0)
     {
         Dbg("Request ignored: no living pawn");
@@ -124,8 +131,22 @@ function Request(PlayerController PC, string ClassName, bool bCook, bool bThrow)
             break;
     }
 
+    // A new press after a throw starts over and keeps the weapon to restore
+    if (i < Pending.Length && bPrepare && Pending[i].bThrown)
+    {
+        Pending[i].bThrown = false;
+        Pending[i].bSwitching = false;
+        Pending[i].ReadyAt = 0;
+        Pending[i].Since = Level.TimeSeconds;
+    }
+
     if (i == Pending.Length)
     {
+        if (!bPrepare)
+        {
+            Dbg("Request ignored: no pending press");
+            return;
+        }
         P = PC.Pawn;
         Pending.Length = i + 1;
         Pending[i].PC = PC;

@@ -31,6 +31,10 @@ var byte LastThrowSeq;
 var bool bThrowAnimPending;     // a throw happened, its fire anim not yet played
 var float ThrowAnimExpire;
 var float NextSyncSearch;
+var Weapon PrevWeapon;          // weapon held before the quick key, selected again after the throw
+var bool bRestoreWanted;        // key released, switch back once the throw is done
+var bool bRestoreReady;         // the server has thrown
+var float RestoreExpire;
 var config bool bDebugLog;
 
 var bool bWheelOpen;
@@ -102,6 +106,8 @@ function WatchQuickThrow()
         LastThrowSeq = ThrowSync.ThrowSeq;
         bThrowAnimPending = true;
         ThrowAnimExpire = Now + 2.0;
+        bRestoreReady = true;
+        RestoreExpire = Now + 3.0;
     }
 
     if (!bThrowAnimPending)
@@ -123,12 +129,48 @@ function WatchQuickThrow()
     }
 }
 
+// Switches back to the weapon held before the quick key. Waits for the server throw
+// and its fire animation, and retries each tick because the grenade refuses PutDown
+// while it is still firing.
+function UpdateRestore()
+{
+    local Pawn P;
+    local float Now;
+
+    if (!bRestoreWanted || bQuickDown || ViewportOwner.Actor == None)
+        return;
+
+    P = ViewportOwner.Actor.Pawn;
+    Now = ViewportOwner.Actor.Level.TimeSeconds;
+    if (P == None || PrevWeapon == None || PrevWeapon.Owner != P || Now > RestoreExpire)
+    {
+        Dbg("restore ended");
+        bRestoreWanted = false;
+        return;
+    }
+    if (P.Weapon == PrevWeapon)
+    {
+        bRestoreWanted = false;
+        return;
+    }
+    if (!bRestoreReady || bThrowAnimPending)
+        return;
+
+    Dbg("restore to " $ PrevWeapon);
+    P.PendingWeapon = PrevWeapon;
+    if (P.Weapon == None)
+        P.ChangedWeapon();
+    else
+        P.Weapon.PutDown();
+}
+
 function Tick(float DeltaTime)
 {
     if (!bMenuModified)
         ModifyMenu();
 
     WatchQuickThrow();
+    UpdateRestore();
 
     if (bQuickDown)
     {
@@ -195,12 +237,22 @@ function bool KeyEvent(out EInputKey Key, out EInputAction Action, float Delta)
             bQuickDown = true;
             bCookSent = false;
             HeldTime = 0;
+            // Remember the weapon to return to, unless a previous restore is still pending
+            if (!bRestoreWanted && ViewportOwner.Actor.Pawn.Weapon != None
+                && BallisticHandGrenade(ViewportOwner.Actor.Pawn.Weapon) == None)
+                PrevWeapon = ViewportOwner.Actor.Pawn.Weapon;
+            bRestoreWanted = false;
+            bRestoreReady = false;
+            // The server starts its switch now too, so its throw waits for the grenade to be up
+            SendQuick("BQGPrepare");
             SelectQuickGrenade();
         }
         else if (Action == IST_Release && bQuickDown)
         {
             bQuickDown = false;
             SendQuick("BQGRelease");
+            bRestoreWanted = true;
+            RestoreExpire = ViewportOwner.Actor.Level.TimeSeconds + 6.0;
         }
         return true;
     }

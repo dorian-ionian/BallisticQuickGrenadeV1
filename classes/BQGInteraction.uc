@@ -293,4 +293,5 @@ defaultproperties
     DeadZone=25
     RingRadius=120
     bRequiresTick=True
+    bVisible=True
 }

@@ -249,7 +249,8 @@ event Timer()
 
 simulated function ClientSideInitialization(PlayerController PC)
 {
-    AddAnInteraction(PC, "BallisticQuickGrenadeV1.BQGInteraction");
+    if (AddAnInteraction(PC, "BallisticQuickGrenadeV1.BQGInteraction") == None)
+        Log("BQG: could not add BQGInteraction on client");
 }
 
 defaultproperties
@@ -259,5 +260,5 @@ defaultproperties
     Description="Quick throw a full power grenade with one key, or cook it by holding the key. Grenade wheel selects the quick throw type."
     PollRate=0.05
     MaxWait=2.0
-    MaxHold=6.0
+    MaxHold=2.5
 }

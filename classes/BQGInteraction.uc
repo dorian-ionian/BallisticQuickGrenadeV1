@@ -89,6 +89,36 @@ function SendQuick(string Cmd)
     ViewportOwner.Actor.ConsoleCommand("mutate " $ Cmd $ " " $ class'BQGInteraction'.default.QuickClass);
 }
 
+// Selects the quick throw grenade on the client the way Pawn.SwitchWeapon does.
+// The server only changes weapon through replication, so without this the
+// grenade is never brought up on the client and its throw animation never plays.
+function SelectQuickGrenade()
+{
+    local Pawn P;
+    local Inventory Inv;
+    local BallisticHandGrenade G;
+    local string Want;
+
+    P = ViewportOwner.Actor.Pawn;
+    Want = class'BQGInteraction'.default.QuickClass;
+    for (Inv = P.Inventory; Inv != None; Inv = Inv.Inventory)
+    {
+        G = BallisticHandGrenade(Inv);
+        if (G != None && G.AmmoAmount(0) >= 1 && (Want == "" || string(G.Class.Name) ~= Want))
+            break;
+        G = None;
+    }
+    if (G == None || P.Weapon == G)
+        return;
+
+    Dbg("select " $ G $ " weapon=" $ P.Weapon $ " pending=" $ P.PendingWeapon);
+    P.PendingWeapon = G;
+    if (P.Weapon == None)
+        P.ChangedWeapon();
+    else
+        P.Weapon.PutDown();
+}
+
 function bool KeyEvent(out EInputKey Key, out EInputAction Action, float Delta)
 {
     if (ViewportOwner.Console != none && ViewportOwner.Console.bTyping)
@@ -102,6 +132,7 @@ function bool KeyEvent(out EInputKey Key, out EInputAction Action, float Delta)
             bQuickDown = true;
             bCookSent = false;
             HeldTime = 0;
+            SelectQuickGrenade();
         }
         else if (Action == IST_Release && bQuickDown)
         {

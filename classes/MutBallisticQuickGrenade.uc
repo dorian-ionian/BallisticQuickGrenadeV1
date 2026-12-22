@@ -163,7 +163,7 @@ function Process(int i)
             Drop(i);
             return;
         }
-        if (P.Weapon != None && P.Weapon.ClientState == WS_ReadyToFire && P.PendingWeapon != E.Restore)
+        if (P.Weapon != None && P.PendingWeapon != E.Restore)
         {
             P.PendingWeapon = E.Restore;
             P.ChangedWeapon();
@@ -208,7 +208,9 @@ function Process(int i)
         return;
     }
 
-    if (G.ClientState != WS_ReadyToFire || G.BFireMode[0].NextFireTime > Now)
+    // The server never sees WS_ReadyToFire for a weapon the client brought up (client-side
+    // bring-up only), so wait on the put-down state and the fire cooldown instead
+    if (G.ClientState == WS_PutDown || G.BFireMode[0].NextFireTime > Now)
     {
         if (Now - E.Since > MaxWait)
             Drop(i);

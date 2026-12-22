@@ -26,9 +26,9 @@ var bool bQuickDown;
 var bool bCookSent;
 var float HeldTime;
 var float CookDelay;            // hold longer than this to cook instead of tapping
-var float ExpectThrowUntil;     // server throws from a quick key press until this time
-var BallisticHandGrenade WatchGrenade;
-var int WatchAmmo;
+var BQGThrowSync ThrowSync;     // this player's server throw counter
+var byte LastThrowSeq;
+var float NextSyncSearch;
 var config bool bDebugLog;
 
 var bool bWheelOpen;
@@ -66,37 +66,46 @@ final private function ModifyMenu()
 }
 
 // The server throws the grenade, so the owning client never runs its own fire
-// animation. The replicated grenade ammo drops on a throw, so play the fire
-// animation locally when that happens during a quick key window.
+// animation. The server bumps BQGThrowSync.ThrowSeq at the throw, and the client
+// plays the fire animation when that counter changes.
 function WatchQuickThrow()
 {
+    local PlayerController PC;
+    local BQGThrowSync S;
     local BallisticHandGrenade G;
     local float Now;
 
-    G = None;
-    if (ViewportOwner.Actor.Pawn != None)
-        G = BallisticHandGrenade(ViewportOwner.Actor.Pawn.Weapon);
-    if (G == None)
+    PC = ViewportOwner.Actor;
+    Now = PC.Level.TimeSeconds;
+    if (ThrowSync == None || ThrowSync.bDeleteMe)
     {
-        WatchGrenade = None;
+        ThrowSync = None;
+        if (Now < NextSyncSearch)
+            return;
+        NextSyncSearch = Now + 0.1;
+        foreach PC.DynamicActors(class'BQGThrowSync', S)
+        {
+            if (S.Thrower == PC)
+            {
+                ThrowSync = S;
+                LastThrowSeq = S.ThrowSeq;
+                break;
+            }
+        }
         return;
     }
 
-    Now = ViewportOwner.Actor.Level.TimeSeconds;
-    if (G != WatchGrenade)
-    {
-        WatchGrenade = G;
-        WatchAmmo = G.AmmoAmount(0);
+    if (ThrowSync.ThrowSeq == LastThrowSeq)
         return;
-    }
+    LastThrowSeq = ThrowSync.ThrowSeq;
 
-    if (G.AmmoAmount(0) < WatchAmmo && Now < ExpectThrowUntil)
+    if (PC.Pawn != None)
+        G = BallisticHandGrenade(PC.Pawn.Weapon);
+    if (G != None)
     {
-        Dbg("server throw seen, playing fire anim");
-        ExpectThrowUntil = 0;
+        Dbg("server throw, playing fire anim");
         G.BFireMode[0].PlayFiring();
     }
-    WatchAmmo = G.AmmoAmount(0);
 }
 
 function Tick(float DeltaTime)
@@ -171,7 +180,6 @@ function bool KeyEvent(out EInputKey Key, out EInputAction Action, float Delta)
             bQuickDown = true;
             bCookSent = false;
             HeldTime = 0;
-            ExpectThrowUntil = ViewportOwner.Actor.Level.TimeSeconds + 8.0;
             SelectQuickGrenade();
         }
         else if (Action == IST_Release && bQuickDown)

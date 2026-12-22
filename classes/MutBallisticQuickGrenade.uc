@@ -22,6 +22,7 @@ struct PendingGrenade
 };
 
 var array<PendingGrenade> Pending;
+var array<BQGThrowSync> Syncs;
 
 var float PollRate;     // how often Pending is processed
 var float MaxWait;      // give up on a tap or cook start after this long
@@ -80,6 +81,25 @@ function Mutate(string MutateString, PlayerController Sender)
     Super.Mutate(MutateString, Sender);
 }
 
+final function BQGThrowSync SyncFor(PlayerController PC)
+{
+    local int i;
+    local BQGThrowSync S;
+
+    for (i = 0; i < Syncs.Length; i++)
+    {
+        if (Syncs[i] != None && Syncs[i].Thrower == PC)
+            return Syncs[i];
+    }
+    S = Spawn(class'BQGThrowSync');
+    if (S == None)
+        return None;
+    S.Thrower = PC;
+    Syncs.Length = i + 1;
+    Syncs[i] = S;
+    return S;
+}
+
 function Request(PlayerController PC, string ClassName, bool bCook, bool bThrow)
 {
     local int i;
@@ -91,6 +111,8 @@ function Request(PlayerController PC, string ClassName, bool bCook, bool bThrow)
         Dbg("Request ignored: no living pawn");
         return;
     }
+
+    SyncFor(PC);
 
     for (i = 0; i < Pending.Length; i++)
     {
@@ -182,7 +204,7 @@ function Process(int i)
         }
         if (E.bThrow || Now - E.Since > MaxHold)
         {
-            ThrowGrenade(G);
+            ThrowGrenade(G, E.PC);
             E.bHeld = false;
             E.bThrown = true;
             E.Since = Now;
@@ -220,7 +242,7 @@ function Process(int i)
     // Release before the cook started: a plain full power throw
     if (E.bThrow)
     {
-        ThrowGrenade(G);
+        ThrowGrenade(G, E.PC);
         E.bThrown = true;
         E.Since = Now;
         Pending[i] = E;
@@ -245,17 +267,23 @@ function Process(int i)
 }
 
 // Full power, cooked or not: HoldTime 1.2 gives a throw power of 1.0
-function ThrowGrenade(BallisticHandGrenade G)
+function ThrowGrenade(BallisticHandGrenade G, PlayerController PC)
 {
     local int SavedMode;
-
     local int Before;
+    local BQGThrowSync S;
 
     SavedMode = G.CurrentWeaponMode;
     Before = G.AmmoAmount(0);
     Dbg("ThrowGrenade allow=" $ G.BFireMode[0].AllowFire() $ " ready=" $ G.ClientState $ " ammo=" $ Before $ " clipRelease=" $ G.ClipReleaseTime);
     G.CurrentWeaponMode = 0;
     G.BFireMode[0].HoldTime = 1.2;
+    if (G.BFireMode[0].AllowFire())
+    {
+        S = SyncFor(PC);
+        if (S != None)
+            S.ThrowSeq++;
+    }
     G.BFireMode[0].ModeDoFire();
     G.CurrentWeaponMode = SavedMode;
     Dbg("ThrowGrenade done ammo " $ Before $ " -> " $ G.AmmoAmount(0));

@@ -284,8 +284,8 @@ function UpdateWheel()
     {
         dYaw = WrapAngle(R.Yaw - LastRot.Yaw);
         dPitch = WrapAngle(R.Pitch - LastRot.Pitch);
-        CursorX -= dYaw * TurnSens;
-        CursorY += dPitch * TurnSens;
+        CursorX += dYaw * TurnSens;
+        CursorY -= dPitch * TurnSens;
     }
     LastRot = R;
     bHaveLastRot = true;

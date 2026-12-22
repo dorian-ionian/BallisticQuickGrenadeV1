@@ -19,6 +19,9 @@ struct PendingGrenade
     var bool bThrown;       // throw done, switching back to Restore
     var Weapon Restore;     // weapon to return to after the throw
     var float Since;        // time the current stage started
+    var bool bSwitching;    // server has asked for the grenade, not yet in hand
+    var float SwitchWait;   // old weapon's put-down time, client still runs it
+    var float ReadyAt;      // time the client's grenade is up and can throw
 };
 
 var array<PendingGrenade> Pending;
@@ -27,6 +30,7 @@ var array<BQGThrowSync> Syncs;
 var float PollRate;     // how often Pending is processed
 var float MaxWait;      // give up on a tap or cook start after this long
 var float MaxHold;      // throw a cooked grenade after this long
+var float RestoreWait;  // give up on switching back to the previous weapon after this long
 var config bool bDebugLog;
 
 final function Dbg(string S)
@@ -180,16 +184,17 @@ function Process(int i)
     // After a throw, switch back to the weapon the player was holding
     if (E.bThrown)
     {
-        if (E.Restore == None || E.Restore.Owner != P || P.Weapon == E.Restore || Now - E.Since > MaxWait)
+        if (E.Restore == None || E.Restore.Owner != P || P.Weapon == E.Restore || Now - E.Since > RestoreWait)
         {
             Drop(i);
             return;
         }
-        if (P.Weapon != None && P.PendingWeapon != E.Restore)
-        {
-            P.PendingWeapon = E.Restore;
+        // Retried every poll: the grenade refuses PutDown while it is still firing or cooking
+        P.PendingWeapon = E.Restore;
+        if (P.Weapon == None)
             P.ChangedWeapon();
-        }
+        else
+            P.Weapon.PutDown();
         return;
     }
 
@@ -223,12 +228,30 @@ function Process(int i)
     // Bring the grenade up first
     if (P.Weapon != G)
     {
+        if (!E.bSwitching)
+        {
+            E.bSwitching = true;
+            if (BallisticWeapon(P.Weapon) != None)
+                E.SwitchWait = BallisticWeapon(P.Weapon).PutDownTime;
+            Pending[i] = E;
+        }
         P.PendingWeapon = G;
         P.ChangedWeapon();
         if (Now - E.Since > MaxWait)
             Drop(i);
         return;
     }
+
+    // The server switches instantly, but the client still puts the old weapon down
+    // and brings the grenade up. Wait for that before throwing.
+    if (E.bSwitching)
+    {
+        E.bSwitching = false;
+        E.ReadyAt = Now + E.SwitchWait + G.BringUpTime;
+        Pending[i] = E;
+    }
+    if (Now < E.ReadyAt)
+        return;
 
     // The server never sees WS_ReadyToFire for a weapon the client brought up (client-side
     // bring-up only), so wait on the put-down state and the fire cooldown instead
@@ -314,5 +337,6 @@ defaultproperties
     PollRate=0.05
     MaxWait=2.0
     MaxHold=2.5
+    RestoreWait=3.0
     bDebugLog=True
 }
